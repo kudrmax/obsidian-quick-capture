@@ -58,7 +58,7 @@ export function loadSettings(saved: unknown): CaptureSettings {
 	return structuredClone(settings);
 }
 
-type ModeChoices = "afterSend" | "audioLink" | "questions" | "headLine" | "questionFormat" | "hint";
+type ModeChoices = "afterSend" | "audioLink" | "questions" | "headLine" | "questionFormat" | "layout" | "newRow" | "hint";
 type SavedMode = Omit<CaptureMode, ModeChoices> & Partial<Pick<CaptureMode, ModeChoices>>;
 type SavedTarget = ModeTarget | { type: "daily"; daysBack?: unknown };
 type MultiFileMode = Omit<SavedMode, "target"> & { target: SavedTarget };
@@ -84,6 +84,8 @@ function migrateModes(data: Record<string, unknown>): CaptureSettings {
 				audioLink: "default",
 				headLine: true,
 				...filesMode,
+				layout: filesMode.layout === "table" ? "table" : "list",
+				newRow: filesMode.newRow === "top" ? "top" : "bottom",
 				questionFormat: questionFormat(filesMode.questionFormat),
 				...modeHint(filesMode),
 				overrides: knownKeys(NO_OVERRIDES, filesMode.overrides),
@@ -157,5 +159,5 @@ function pickFormat(legacy: Partial<LegacySettings>): Partial<EntryFormat> {
 }
 
 function dailyMode(tagGroupIds: string[]): CaptureMode {
-	return { id: DAILY_MODE_ID, title: "", target: { type: "daily", daysBack: 0 }, overrides: { ...NO_OVERRIDES }, afterSend: "default", audioLink: "default", tagGroupIds, questions: [], headLine: true, questionFormat: structuredClone(DEFAULT_QUESTION_FORMAT), hint: "" };
+	return { id: DAILY_MODE_ID, title: "", target: { type: "daily", daysBack: 0 }, overrides: { ...NO_OVERRIDES }, afterSend: "default", audioLink: "default", tagGroupIds, questions: [], headLine: true, questionFormat: structuredClone(DEFAULT_QUESTION_FORMAT), layout: "list", newRow: "bottom", hint: "" };
 }

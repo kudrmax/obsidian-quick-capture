@@ -1,9 +1,12 @@
-import { askedQuestions, Destination, noteLabel, destinationProblem, resolveEmbedAudio, resolveFormat } from "../domain/CaptureMode";
+import { askedQuestions, Destination, noteLabel, destinationProblem, resolveEmbedAudio, resolveFormat, tableColumns, writesTable } from "../domain/CaptureMode";
 import { Clock } from "../domain/Clock";
 import { AnswerEntry, AnswerLine } from "../domain/AnswerEntry";
 import { EntryFormatter } from "../domain/EntryFormatter";
 import { partFileNames } from "../domain/RecordingParts";
+import { Insertion } from "../domain/NoteLines";
 import { HeadingTarget, insertEntry } from "../domain/SectionInserter";
+import { TableEntry } from "../domain/TableEntry";
+import { insertTableRow } from "../domain/TableInserter";
 import { CaptureSettings } from "../settings";
 import { AttachmentStore, AudioPart, AudioRecording, NoteTargets, NoteWriter, SavedAttachment } from "./ports";
 
@@ -31,10 +34,12 @@ interface CaptureDependencies {
 export class CaptureService {
 	private readonly formatter: EntryFormatter;
 	private readonly answerEntry: AnswerEntry;
+	private readonly tableEntry: TableEntry;
 
 	constructor(private readonly deps: CaptureDependencies) {
 		this.formatter = new EntryFormatter(deps.clock);
 		this.answerEntry = new AnswerEntry(this.formatter);
+		this.tableEntry = new TableEntry(this.formatter);
 	}
 
 	async captureText(destination: Destination, text: string, tags: readonly string[] = []): Promise<CapturedEntry> {
@@ -71,16 +76,23 @@ export class CaptureService {
 		if (answered.every((answer) => answer === null)) throw new CaptureError("Nothing to add");
 		const notePath = await this.resolveTarget(destination);
 		const format = resolveFormat(this.deps.settings().defaults, destination.mode.overrides);
-		const lines: AnswerLine[] = [];
+		const contents: (string | null)[] = [];
 		const saved: SavedAttachment[] = [];
 		try {
 			for (const [index, answer] of answered.entries()) {
-				if (answer === null) continue;
-				const content = answer.kind === "text" ? answer.text.trim() : await this.saveVoiceAnswer(answer.recording, notePath, index, saved, destination);
-				lines.push({ question: noteLabel(questions[index]), content, voice: answer.kind === "audio" });
+				if (answer === null) contents.push(null);
+				else if (answer.kind === "text") contents.push(answer.text.trim());
+				else contents.push(await this.saveVoiceAnswer(answer.recording, notePath, index, saved, destination));
 			}
-			const { questionFormat, headLine } = destination.mode;
-			const entry = this.answerEntry.lines(questionFormat, headLine, lines, tags).join("\n");
+			const { mode } = destination;
+			if (writesTable(mode)) {
+				const cells = this.tableEntry.cells(tableColumns(mode), contents, tags);
+				return await this.write(notePath, (note) => insertTableRow(note, format.heading, cells, mode.newRow));
+			}
+			const lines = contents.flatMap((content, index): AnswerLine[] =>
+				content === null ? [] : [{ question: noteLabel(questions[index]), content, voice: answered[index]?.kind === "audio" }],
+			);
+			const entry = this.answerEntry.lines(mode.questionFormat, mode.headLine, lines, tags).join("\n");
 			return await this.append(notePath, format.heading, entry);
 		} catch (error) {
 			await this.discardAll(saved);
@@ -112,10 +124,14 @@ export class CaptureService {
 		return this.deps.targets.resolve(destination.target);
 	}
 
-	private async append(notePath: string, heading: HeadingTarget | null, entry: string): Promise<CapturedEntry> {
+	private append(notePath: string, heading: HeadingTarget | null, entry: string): Promise<CapturedEntry> {
+		return this.write(notePath, (note) => insertEntry(note, heading, entry));
+	}
+
+	private async write(notePath: string, insert: (note: string) => Insertion): Promise<CapturedEntry> {
 		let line = 0;
 		await this.deps.notes.update(notePath, (note) => {
-			const insertion = insertEntry(note, heading, entry);
+			const insertion = insert(note);
 			line = insertion.line;
 			return insertion.content;
 		});

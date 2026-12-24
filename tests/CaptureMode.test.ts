@@ -17,6 +17,8 @@ import {
 	resolveFormat,
 	askedQuestions,
 	retainTags,
+	tableColumns,
+	writesTable,
 } from "../src/domain/CaptureMode";
 
 const DEFAULTS: EntryFormat = {
@@ -29,7 +31,7 @@ const DEFAULTS: EntryFormat = {
 };
 
 function mode(overrides: Partial<CaptureMode> = {}): CaptureMode {
-	return { id: "m", title: "", target: { type: "daily", daysBack: 0 }, overrides: { ...NO_OVERRIDES }, afterSend: "default", audioLink: "default", tagGroupIds: [], questions: [], headLine: true, questionFormat: DEFAULT_QUESTION_FORMAT, hint: "", ...overrides };
+	return { id: "m", title: "", target: { type: "daily", daysBack: 0 }, overrides: { ...NO_OVERRIDES }, afterSend: "default", audioLink: "default", tagGroupIds: [], questions: [], headLine: true, questionFormat: DEFAULT_QUESTION_FORMAT, layout: "list", newRow: "bottom", hint: "", ...overrides };
 }
 
 describe("resolveFormat", () => {
@@ -73,6 +75,34 @@ describe("askedQuestions", () => {
 			{ text: "Что тянуло встать?", required: false },
 		];
 		expect(askedQuestions(mode({ questions }))).toEqual([questions[0], questions[2]]);
+	});
+});
+
+describe("table columns", () => {
+	const questions = [
+		{ text: "", required: false, noteLabel: "Дата", prefix: "{{date}}", hidden: true },
+		{ text: "Что случилось?", required: true, noteLabel: "Ситуация" },
+		{ text: " ", required: false, noteLabel: " Мысли " },
+		{ text: "Эмоции", required: false },
+		{ text: " ", required: false, noteLabel: " " },
+	];
+
+	it("takes every named question as a column and asks the ones that are not hidden, by the column name without a question", () => {
+		const table = mode({ questions, layout: "table" });
+		expect(tableColumns(table)).toEqual(questions.slice(0, 4));
+		expect(askedQuestions(table)).toEqual([questions[1], { ...questions[2], text: "Мысли" }, questions[3]]);
+		expect(writesTable(table)).toBe(true);
+	});
+
+	it("asks a list mode only the questions with text, hidden or not", () => {
+		const list = mode({ questions: [...questions, { text: "Тело", required: false, hidden: true }] });
+		expect(askedQuestions(list).map((question) => question.text)).toEqual(["Что случилось?", "Эмоции", "Тело"]);
+		expect(writesTable(list)).toBe(false);
+	});
+
+	it("does not write a table that asks nothing", () => {
+		expect(writesTable(mode({ questions: [questions[0]], layout: "table" }))).toBe(false);
+		expect(writesTable(mode({ layout: "table" }))).toBe(false);
 	});
 });
 

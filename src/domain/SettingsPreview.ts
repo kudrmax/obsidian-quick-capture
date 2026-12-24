@@ -1,7 +1,9 @@
 import { AnswerEntry } from "./AnswerEntry";
-import { askedQuestions, CaptureMode, noteLabel, EntryFormat, noteName, resolveFormat, ResolvedFormat } from "./CaptureMode";
+import { askedQuestions, CaptureMode, noteLabel, EntryFormat, noteName, resolveFormat, ResolvedFormat, tableColumns, writesTable } from "./CaptureMode";
 import { Clock } from "./Clock";
 import { EntryFormatter } from "./EntryFormatter";
+import { TableEntry } from "./TableEntry";
+import { tableLines } from "./TableInserter";
 
 const SAMPLE_TEXT = "Your text";
 const SAMPLE_RECORDING = "[[Recording.m4a]]";
@@ -29,7 +31,10 @@ export function previewAnswers(mode: CaptureMode, embedAudio: boolean, clock: Cl
 		const content = voice ? `${embedAudio ? "!" : ""}${SAMPLE_RECORDING}` : SAMPLE_TEXT;
 		return { question: noteLabel(question), content, voice };
 	});
-	return new AnswerEntry(new EntryFormatter(clock)).lines(mode.questionFormat, mode.headLine, answers, [sampleTag]);
+	const formatter = new EntryFormatter(clock);
+	if (!writesTable(mode)) return new AnswerEntry(formatter).lines(mode.questionFormat, mode.headLine, answers, [sampleTag]);
+	const contents = answers.map((answer) => answer.content);
+	return tableLines(new TableEntry(formatter).cells(tableColumns(mode), contents, [sampleTag]));
 }
 
 export function modeSummary(mode: CaptureMode, defaults: EntryFormat): string {
@@ -37,6 +42,10 @@ export function modeSummary(mode: CaptureMode, defaults: EntryFormat): string {
 	const summary = `${targetSummary(mode)} · ${heading ? `under “${heading.text}”` : "end of note"}`;
 	const questions = askedQuestions(mode).length;
 	if (questions === 0) return summary;
+	if (writesTable(mode)) {
+		const columns = tableColumns(mode).length;
+		return `${summary} · table row, ${columns} ${columns === 1 ? "column" : "columns"}`;
+	}
 	return `${summary} · ${questions} ${questions === 1 ? "question" : "questions"}`;
 }
 

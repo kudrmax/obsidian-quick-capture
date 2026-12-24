@@ -1,5 +1,6 @@
 import { EntryTemplate } from "./EntryFormatter";
 import { HeadingTarget, parseHeading } from "./SectionInserter";
+import { RowPlacement } from "./TableInserter";
 
 export interface EntryFormat {
 	heading: string;
@@ -43,7 +44,12 @@ export interface Question {
 	text: string;
 	required: boolean;
 	noteLabel?: string;
+	prefix?: string;
+	suffix?: string;
+	hidden?: boolean;
 }
+
+export type EntryLayout = "list" | "table";
 
 export function noteLabel(question: Question): string {
 	return question.noteLabel?.trim() || question.text.trim();
@@ -72,6 +78,8 @@ export interface CaptureMode {
 	questions: Question[];
 	headLine: boolean;
 	questionFormat: QuestionFormat;
+	layout: EntryLayout;
+	newRow: RowPlacement;
 	hint: string;
 }
 
@@ -123,7 +131,18 @@ export function resolveEmbedAudio(defaultEmbed: boolean, mode: CaptureMode): boo
 }
 
 export function askedQuestions(mode: CaptureMode): Question[] {
-	return mode.questions.filter((question) => question.text.trim() !== "");
+	if (mode.layout !== "table") return mode.questions.filter((question) => question.text.trim() !== "");
+	return tableColumns(mode)
+		.filter((column) => !column.hidden)
+		.map((column) => ({ ...column, text: column.text.trim() || noteLabel(column) }));
+}
+
+export function tableColumns(mode: CaptureMode): Question[] {
+	return mode.questions.filter((question) => noteLabel(question) !== "");
+}
+
+export function writesTable(mode: CaptureMode): boolean {
+	return mode.layout === "table" && askedQuestions(mode).length > 0;
 }
 
 export function modeTagGroups<G extends { id: string }>(groups: G[], mode: CaptureMode): G[] {

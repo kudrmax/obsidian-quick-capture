@@ -13,7 +13,7 @@ const DEFAULTS: EntryFormat = {
 };
 
 function mode(target: CaptureMode["target"], overrides = NO_OVERRIDES, questions: CaptureMode["questions"] = [], headLine = true): CaptureMode {
-	return { id: "m", title: "", target, overrides, afterSend: "default", audioLink: "default", tagGroupIds: [], questions, headLine, questionFormat: DEFAULT_QUESTION_FORMAT, hint: "" };
+	return { id: "m", title: "", target, overrides, afterSend: "default", audioLink: "default", tagGroupIds: [], questions, headLine, questionFormat: DEFAULT_QUESTION_FORMAT, layout: "list", newRow: "bottom", hint: "" };
 }
 
 const file = (alias: string, path: string) => ({ id: path, alias, path, lastUsedAt: 0 });
@@ -65,6 +65,27 @@ describe("previewAnswers", () => {
 
 	it("shows a single question as a text answer", () => {
 		expect(previewAnswers(mode(daily, NO_OVERRIDES, [questions[0]]), true, clock)).toEqual(["- 21:37", "\t- **Как встал?** Your text"]);
+	});
+});
+
+describe("previewAnswers of a table", () => {
+	const questions = [
+		{ text: "", required: false, noteLabel: "Дата", prefix: "{{date}}", hidden: true },
+		{ text: "Что случилось?", required: true, noteLabel: "Ситуация" },
+		{ text: "Мысли", required: false, suffix: " #transcribe" },
+	];
+	const table = { ...mode({ type: "daily", daysBack: 0 }, NO_OVERRIDES, questions), layout: "table" as const };
+
+	it("shows the header and a sample row, the last asked column as a voice answer", () => {
+		expect(previewAnswers(table, true, clock, "#like")).toEqual([
+			"| Дата | Ситуация | Мысли |",
+			"| --- | --- | --- |",
+			"| 2026-09-30 | Your text #like | ![[Recording.m4a]] #transcribe |",
+		]);
+	});
+
+	it("counts the columns in the summary", () => {
+		expect(modeSummary(table, DEFAULTS)).toBe("Daily note · under “Journal” · table row, 3 columns");
 	});
 });
 

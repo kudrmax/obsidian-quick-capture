@@ -811,6 +811,11 @@ body.is-mobile .dqc-controls {
 	flex: 0 1 32%;
 }
 
+.dqc-line.dqc-column-format {
+	margin-bottom: 14px;
+	padding-inline-start: 14px;
+}
+
 .dqc-line select {
 	flex: none;
 	max-width: 45%;
@@ -993,6 +998,14 @@ body.is-mobile .dqc-controls {
 
 	.dqc-named-line .dqc-line-name {
 		width: 100%;
+	}
+
+	.dqc-column-format {
+		flex-wrap: wrap;
+	}
+
+	.dqc-column-format input[type="text"] {
+		flex: 1 1 40%;
 	}
 }
 
