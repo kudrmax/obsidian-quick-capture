@@ -27,7 +27,7 @@ describe("loadSettings", () => {
 		expect(settings.defaults).toEqual(DEFAULT_SETTINGS.defaults);
 		expect(settings.tagGroups).toEqual([]);
 		expect(settings.modes).toEqual([
-			{ id: "daily", title: "", target: { type: "daily", daysBack: 0 }, overrides: NO_OVERRIDES, afterSend: "default", audioLink: "default", tagGroupIds: [], questions: [], headLine: true, questionFormat: DEFAULT_QUESTION_FORMAT, hint: "" },
+			{ id: "daily", title: "", target: { type: "daily", daysBack: 0 }, overrides: NO_OVERRIDES, afterSend: "default", audioLink: "default", tagGroupIds: [], questions: [], headLine: true, questionFormat: DEFAULT_QUESTION_FORMAT, layout: "list", newRow: "bottom", hint: "" },
 		]);
 		expect(settings.lastDestinationId).toBe("daily");
 	});
@@ -46,7 +46,7 @@ describe("loadSettings", () => {
 		expect(settings.afterSend).toBe("stay");
 		expect(settings.tagGroups).toEqual([{ id: "group-1", ...LEGACY.tagGroups[0], closeOnPick: false }]);
 		expect(settings.modes).toEqual([
-			{ id: "daily", title: "", target: { type: "daily", daysBack: 0 }, overrides: NO_OVERRIDES, afterSend: "default", audioLink: "default", tagGroupIds: ["group-1"], questions: [], headLine: true, questionFormat: DEFAULT_QUESTION_FORMAT, hint: "" },
+			{ id: "daily", title: "", target: { type: "daily", daysBack: 0 }, overrides: NO_OVERRIDES, afterSend: "default", audioLink: "default", tagGroupIds: ["group-1"], questions: [], headLine: true, questionFormat: DEFAULT_QUESTION_FORMAT, layout: "list", newRow: "bottom", hint: "" },
 		]);
 		expect(settings.lastDestinationId).toBe("daily");
 		expect(settings).not.toHaveProperty("heading");
@@ -70,13 +70,25 @@ describe("loadSettings", () => {
 			target: { type: "files", files: [{ id: "b", alias: "Book", path: "B.md", lastUsedAt: 7 }] },
 			overrides: NO_OVERRIDES, afterSend: "default", audioLink: "default",
 			tagGroupIds: [],
-			questions: [{ text: "Как встал?", required: true }],
+			questions: [
+				{ text: "Как встал?", required: true },
+				{ text: "", required: false, noteLabel: "Дата", prefix: "{{date}}", suffix: "", hidden: true },
+			],
 			headLine: false,
 			questionFormat: { line: { prefix: "- ", suffix: "" }, text: { prefix: "- {{question}}: ", suffix: "" }, voice: { prefix: "- {{question}}: ", suffix: " #transcribe" } },
+			layout: "table",
+			newRow: "top",
 			hint: "Бодро, вяло, разбит",
 		});
 		saved.lastDestinationId = "b";
 		expect(loadSettings(JSON.parse(JSON.stringify(saved)))).toEqual(saved);
+	});
+
+	it("writes modes saved before tables as a list, new rows at the bottom", () => {
+		const { layout: _layout, newRow: _newRow, ...daily } = JSON.parse(JSON.stringify(loadSettings(null))).modes[0];
+		const [mode] = loadSettings({ modes: [daily] }).modes;
+		expect(mode.layout).toBe("list");
+		expect(mode.newRow).toBe("bottom");
 	});
 
 	it("makes daily modes saved before the day choice write to today and keeps a valid number of days back", () => {
@@ -115,7 +127,7 @@ describe("loadSettings", () => {
 			tagGroupIds: ["group-1"],
 			questions: [],
 			headLine: true,
-			questionFormat: DEFAULT_QUESTION_FORMAT, hint: "",
+			questionFormat: DEFAULT_QUESTION_FORMAT, layout: "list", newRow: "bottom", hint: "",
 		});
 		expect(settings.lastDestinationId).toBe("book");
 		expect(settings).not.toHaveProperty("lastModeId");

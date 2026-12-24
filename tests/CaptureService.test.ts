@@ -41,7 +41,7 @@ class FakeAttachments implements AttachmentStore {
 	}
 }
 
-const DAILY_MODE: CaptureMode = { id: "daily", title: "", target: { type: "daily", daysBack: 0 }, overrides: NO_OVERRIDES, afterSend: "default", audioLink: "default", tagGroupIds: [], questions: [], headLine: true, questionFormat: DEFAULT_QUESTION_FORMAT, hint: "" };
+const DAILY_MODE: CaptureMode = { id: "daily", title: "", target: { type: "daily", daysBack: 0 }, overrides: NO_OVERRIDES, afterSend: "default", audioLink: "default", tagGroupIds: [], questions: [], headLine: true, questionFormat: DEFAULT_QUESTION_FORMAT, layout: "list", newRow: "bottom", hint: "" };
 const BOOKS_MODE: CaptureMode = {
 	id: "books",
 	title: "Книги",
@@ -51,6 +51,8 @@ const BOOKS_MODE: CaptureMode = {
 	questions: [],
 	headLine: true,
 	questionFormat: DEFAULT_QUESTION_FORMAT,
+	layout: "list",
+	newRow: "bottom",
 	hint: "",
 };
 const MORNING_MODE: CaptureMode = {
@@ -237,6 +239,16 @@ describe("CaptureService.captureAnswers", () => {
 	const text = (value: string): Answer => ({ kind: "text", text: value });
 	const voice: Answer = { kind: "audio", recording: audio };
 	const morning = (mode: Partial<CaptureMode>): Destination => ({ ...MORNING, mode: { ...MORNING_MODE, ...mode } });
+	const smer = (changes: Partial<CaptureMode> = {}): Destination =>
+		morning({
+			layout: "table",
+			questions: [
+				{ text: "", required: false, noteLabel: "Дата", prefix: "{{date}} {{time}}", hidden: true },
+				{ text: "Что случилось?", required: true, noteLabel: "Ситуация" },
+				{ text: "", required: false, noteLabel: "Мысли" },
+			],
+			...changes,
+		});
 
 	it("writes a line and nests a line per answered question under it", async () => {
 		const { notes, service } = setup();
@@ -287,6 +299,51 @@ describe("CaptureService.captureAnswers", () => {
 		const questions = [{ text: "Ситуация. Только факты, как будто снимала камера", required: false, noteLabel: " Ситуация " }];
 		await service.captureAnswers(morning({ questions, headLine: false }), [text("Опоздал")]);
 		expect(notes.files.get(NOTE)).toBe("## Утро\n\n- **Ситуация** Опоздал");
+	});
+
+	it("writes the answers as a row of a new table, hidden columns filled by their template", async () => {
+		const { notes, service } = setup();
+		expect(await service.captureAnswers(smer(), [text("Опоздал"), text("Подвёл всех")], ["like"])).toEqual({ path: NOTE, line: 4 });
+		expect(notes.files.get(NOTE)).toBe(
+			"## Утро\n\n| Дата | Ситуация | Мысли |\n| --- | --- | --- |\n| 2026-09-29 21:37 | Опоздал #like | Подвёл всех |",
+		);
+	});
+
+	it("adds the next row to the same table, at the top when the mode asks", async () => {
+		const { notes, service } = setup();
+		await service.captureAnswers(smer(), [text("Первая"), text("")]);
+		await service.captureAnswers(smer(), [text("Вторая"), text("")]);
+		await service.captureAnswers(smer({ newRow: "top" }), [text("Третья"), text("")]);
+		expect(notes.files.get(NOTE)).toBe(
+			[
+				"## Утро",
+				"",
+				"| Дата | Ситуация | Мысли |",
+				"| --- | --- | --- |",
+				"| 2026-09-29 21:37 | Третья |  |",
+				"| 2026-09-29 21:37 | Первая |  |",
+				"| 2026-09-29 21:37 | Вторая |  |",
+			].join("\n"),
+		);
+	});
+
+	it("wraps a typed or spoken answer in its column's prefix and suffix, tags after the first answer", async () => {
+		const { notes, attachments, service } = setup();
+		const questions = [
+			{ text: "Что случилось?", required: false, noteLabel: "Ситуация" },
+			{ text: "Мысли", required: false, prefix: "{{time}} ", suffix: " #transcribe" },
+		];
+		await service.captureAnswers(smer({ questions, overrides: { ...NO_OVERRIDES, headingLevel: "none" } }), [text(""), voice], ["like"]);
+		expect(attachments.saved).toEqual(["Files/Recording 20260929213705 2.m4a"]);
+		expect(notes.files.get(NOTE)).toBe(
+			"| Ситуация | Мысли |\n| --- | --- |\n|  | 21:37 ![[Recording 20260929213705 2.m4a]] #like #transcribe |",
+		);
+	});
+
+	it("still asks for the required columns of a table", async () => {
+		const { notes, service } = setup();
+		await expect(service.captureAnswers(smer(), [text(""), text("Мысль")])).rejects.toThrow('Answer "Что случилось?"');
+		expect(notes.files.size).toBe(0);
 	});
 
 	it("refuses answers that leave a required question empty", async () => {

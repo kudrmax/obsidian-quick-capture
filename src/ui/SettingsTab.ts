@@ -2,13 +2,16 @@ import { App, DropdownComponent, ExtraButtonComponent, getIcon, Plugin, PluginSe
 import {
 	AfterSend,
 	AfterSendChoice,
+	askedQuestions,
 	AudioLinkChoice,
 	CaptureMode,
 	EntryFormat,
+	EntryLayout,
 	HeadingLevelChoice,
 	isDaysBack,
 	listDestinations,
 	ModeFile,
+	Question,
 	modeTagGroups,
 	DEFAULT_QUESTION_FORMAT,
 	NO_OVERRIDES,
@@ -20,6 +23,7 @@ import { systemClock } from "../domain/Clock";
 import { isDayEnd } from "../domain/DiaryDayClock";
 import { EntryTemplate } from "../domain/EntryFormatter";
 import { moveItem } from "../domain/ListOrder";
+import { RowPlacement } from "../domain/TableInserter";
 import { EntryPreview, modeSummary, previewAnswers, previewEntries } from "../domain/SettingsPreview";
 import { CaptureSettings, newId, QuickTag, TagGroup } from "../settings";
 import { FileSuggest } from "./FileSuggest";
@@ -44,6 +48,7 @@ interface FormatFieldsOptions {
 	hint: string;
 	preview(): PreviewLines;
 	questionsOf?: CaptureMode;
+	table?: boolean;
 }
 
 interface PreviewLines {
@@ -66,6 +71,8 @@ const AUDIO_LINK_OPTIONS: Record<Exclude<AudioLinkChoice, "default">, string> = 
 	link: "Link: [[Recording.m4a]]",
 };
 const QUESTION_PLACEHOLDER_HINT = "{{time}} → 23:35 · {{date}} → 2026-09-30 · {{question}} → the note text of the question · spaces at the edges are kept";
+const TABLE_HINT = "A row goes to the first table under the heading that has all these columns, or to the first such table in the note when there is no heading. Its other columns stay empty. Without such a table a new one is added at the end.";
+const COLUMNS_HINT = "Top: the column name in the table and what the capture screen asks, the column name when empty. Bottom: what goes around the answer in its cell. {{time}} → 23:35 · {{date}} → 2026-09-30. A hidden column is not asked: its cell gets just the prefix and suffix. An empty answer leaves its cell empty.";
 const AUDIO_LINK_HINT = "An embed shows a player in the note, a link stays plain text.";
 
 export class SettingsTab extends PluginSettingTab {
@@ -111,6 +118,8 @@ export class SettingsTab extends PluginSettingTab {
 				questions: [],
 				headLine: true,
 				questionFormat: structuredClone(DEFAULT_QUESTION_FORMAT),
+				layout: "list",
+				newRow: "bottom",
 				hint: "",
 			};
 			this.settings.modes.push(mode);
@@ -138,20 +147,22 @@ export class SettingsTab extends PluginSettingTab {
 		this.questionFields(body, mode);
 		this.hintField(body, mode);
 		const asksQuestions = mode.questions.length > 0;
+		const asTable = asksQuestions && mode.layout === "table";
 		const refreshFormat = this.formatFields(body, mode.overrides, {
 			placeholder: (key) => this.settings.defaults[key] || (key === "heading" ? "No heading" : "empty"),
 			levels: [["default", `Default (H${this.settings.defaults.headingLevel})`], ...LEVEL_OPTIONS, ["none", "No heading"]],
 			level: String(mode.overrides.headingLevel),
 			setLevel: (value) => (mode.overrides.headingLevel = parseLevelChoice(value)),
-			hint: asksQuestions ? QUESTION_PLACEHOLDER_HINT : `${PLACEHOLDER_HINT} · an empty field uses the default`,
+			hint: asTable ? TABLE_HINT : asksQuestions ? QUESTION_PLACEHOLDER_HINT : `${PLACEHOLDER_HINT} · an empty field uses the default`,
 			preview: () => {
 				const embed = resolveEmbedAudio(this.settings.embedAudio, mode);
 				const entries = previewEntries(resolveFormat(this.settings.defaults, mode.overrides), embed, systemClock, this.sampleTag(mode));
-				return asksQuestions
+				return askedQuestions(mode).length > 0
 					? { heading: entries.heading, lines: previewAnswers(mode, embed, systemClock, this.sampleTag(mode)) }
 					: previewLines(entries);
 			},
 			questionsOf: asksQuestions ? mode : undefined,
+			table: asTable,
 		});
 		this.modeChoices(body, mode);
 		this.modeTagGroups(body, mode);
@@ -332,16 +343,8 @@ export class SettingsTab extends PluginSettingTab {
 			options.setLevel(value);
 			return this.changed();
 		});
-		const columns = namedLine(body, "");
-		columns.addClass("dqc-line-header");
-		columns.createSpan({ text: "Prefix" });
-		columns.createSpan({ text: "Suffix" });
-		const refreshRows = options.questionsOf ? this.questionFormatRows(body, options.questionsOf) : null;
-		if (!options.questionsOf) {
-			pair("Text", "textPrefix", "textSuffix");
-			pair("Audio", "audioPrefix", "audioSuffix");
-		}
-		hint(body, HEADING_HINT);
+		const refreshRows = options.table ? null : this.entryFormatRows(body, pair, options.questionsOf);
+		if (!options.table) hint(body, HEADING_HINT);
 		hint(body, options.hint);
 		const preview = body.createDiv({ cls: "dqc-preview" });
 
@@ -350,6 +353,21 @@ export class SettingsTab extends PluginSettingTab {
 			refreshRows?.();
 			renderPreview(preview, options.preview());
 		};
+	}
+
+	private entryFormatRows(
+		body: HTMLElement,
+		pair: (name: string, prefix: TextFormatKey, suffix: TextFormatKey) => void,
+		questionsOf: CaptureMode | undefined,
+	): (() => void) | null {
+		const columns = namedLine(body, "");
+		columns.addClass("dqc-line-header");
+		columns.createSpan({ text: "Prefix" });
+		columns.createSpan({ text: "Suffix" });
+		if (questionsOf) return this.questionFormatRows(body, questionsOf);
+		pair("Text", "textPrefix", "textSuffix");
+		pair("Audio", "audioPrefix", "audioSuffix");
+		return null;
 	}
 
 	private questionFormatRows(body: HTMLElement, mode: CaptureMode): () => void {
@@ -395,68 +413,109 @@ export class SettingsTab extends PluginSettingTab {
 	}
 
 	private questionFields(body: HTMLElement, mode: CaptureMode): void {
-		label(body, "Questions");
-		mode.questions.forEach((question, index) => {
-			const row = line(body);
-			const label = new TextComponent(row).setValue(question.noteLabel ?? "").onChange((value) => {
-				question.noteLabel = value;
-				return this.changed();
-			});
-			label.inputEl.addClass("dqc-file-alias");
-			label.inputEl.setAttribute("aria-label", "In the note");
-			const showLabelPlaceholder = () => label.setPlaceholder(question.text.trim() || "In the note");
-			showLabelPlaceholder();
-			new TextComponent(row)
-				.setPlaceholder("How did you sleep?")
-				.setValue(question.text)
-				.onChange((value) => {
-					question.text = value;
-					showLabelPlaceholder();
-					return this.changed();
-				});
-			const required = row.createEl("button", { cls: "dqc-chip", text: "Required" });
-			const showRequired = () => {
-				required.toggleClass("is-active", question.required);
-				required.setAttribute("aria-pressed", String(question.required));
-			};
-			showRequired();
-			required.addEventListener("click", async () => {
-				question.required = !question.required;
-				showRequired();
-				await this.changed();
-			});
-			const move = (step: -1 | 1) => async () => {
-				moveItem(mode.questions, index, step);
-				await this.saveAndRedraw();
-			};
-			iconButton(row, "arrow-up", "Move up", move(-1), index === 0);
-			iconButton(row, "arrow-down", "Move down", move(1), index === mode.questions.length - 1);
-			iconButton(row, "x", "Remove question", async () => {
-				mode.questions.splice(index, 1);
-				await this.saveAndRedraw();
-			});
-		});
-		this.addLink(body, "Add question", async () => {
+		const asTable = mode.questions.length > 0 && mode.layout === "table";
+		label(body, asTable ? "Columns" : "Questions");
+		mode.questions.forEach((question, index) => this.questionLine(body, mode, question, index, asTable));
+		this.addLink(body, asTable ? "Add column" : "Add question", async () => {
 			mode.questions.push({ text: "", required: false });
 			await this.saveAndRedraw();
 		});
 		if (mode.questions.length === 0) {
-			hint(body, "Without questions an entry is free text. With them, each question gets its own field and all answers go to the note as one entry.");
+			hint(body, "Without questions an entry is free text. With them, each question gets its own field and all answers go to the note as one entry: a list or a table row.");
 			return;
 		}
-		hint(body, "Left: what goes to the note, the question when empty. Right: what the capture screen asks. An empty answer is left out.");
+		hint(body, asTable ? COLUMNS_HINT : "Left: what goes to the note, the question when empty. Right: what the capture screen asks. An empty answer is left out.");
+		label(body, "Answers go to the note as");
+		this.segment<EntryLayout>(body, [["list", "List"], ["table", "Table row"]], mode.layout, (layout) => (mode.layout = layout));
+		hint(body, "List: the answers are lines of one entry. Table row: each question is a column of a table in the note, and an entry is a new row.");
+		if (asTable) {
+			label(body, "New row");
+			this.segment<RowPlacement>(body, [["bottom", "At the bottom"], ["top", "At the top"]], mode.newRow, (newRow) => (mode.newRow = newRow));
+			return;
+		}
 		label(body, "Line above the answers");
+		this.segment(body, [[true, "Show"], [false, "Hide"]], mode.headLine, (shown) => (mode.headLine = shown));
+		hint(body, "Show: the answers go under a line like “- 23:35”, set in Line below. Hide: the entry is just the answers.");
+	}
+
+	private questionLine(body: HTMLElement, mode: CaptureMode, question: Question, index: number, asTable: boolean): void {
+		const asked = !asTable || !question.hidden;
+		const row = line(body);
+		const label = new TextComponent(row).setValue(question.noteLabel ?? "").onChange((value) => {
+			question.noteLabel = value;
+			showPlaceholders();
+			return this.changed();
+		});
+		if (asked) label.inputEl.addClass("dqc-file-alias");
+		label.inputEl.setAttribute("aria-label", asTable ? "Column" : "In the note");
+		const text = asked
+			? new TextComponent(row).setValue(question.text).onChange((value) => {
+					question.text = value;
+					showPlaceholders();
+					return this.changed();
+				})
+			: null;
+		const showPlaceholders = () => {
+			label.setPlaceholder(question.text.trim() || (asTable ? "Column" : "In the note"));
+			text?.setPlaceholder((asTable && question.noteLabel?.trim()) || "How did you sleep?");
+		};
+		showPlaceholders();
+		const chips = asTable ? line(body, "dqc-column-format") : row;
+		if (asTable) {
+			this.columnText(chips, question, "prefix", question.hidden ? "Value, e.g. {{date}}" : "Prefix");
+			this.columnText(chips, question, "suffix", "Suffix");
+			this.toggleChip(chips, "Hidden", question.hidden === true, true, (hidden) => (question.hidden = hidden));
+		}
+		if (asked) this.toggleChip(chips, "Required", question.required, false, (required) => (question.required = required));
+		const move = (step: -1 | 1) => async () => {
+			moveItem(mode.questions, index, step);
+			await this.saveAndRedraw();
+		};
+		iconButton(row, "arrow-up", "Move up", move(-1), index === 0);
+		iconButton(row, "arrow-down", "Move down", move(1), index === mode.questions.length - 1);
+		iconButton(row, "x", asTable ? "Remove column" : "Remove question", async () => {
+			mode.questions.splice(index, 1);
+			await this.saveAndRedraw();
+		});
+	}
+
+	private columnText(row: HTMLElement, question: Question, part: "prefix" | "suffix", placeholder: string): void {
+		new TextComponent(row)
+			.setPlaceholder(placeholder)
+			.setValue(question[part] ?? "")
+			.onChange((value) => {
+				question[part] = value;
+				return this.changed();
+			})
+			.inputEl.setAttribute("aria-label", placeholder);
+	}
+
+	private toggleChip(row: HTMLElement, text: string, on: boolean, redraw: boolean, set: (on: boolean) => void): void {
+		const chip = row.createEl("button", { cls: "dqc-chip", text });
+		const show = () => {
+			chip.toggleClass("is-active", on);
+			chip.setAttribute("aria-pressed", String(on));
+		};
+		show();
+		chip.addEventListener("click", async () => {
+			on = !on;
+			set(on);
+			show();
+			await (redraw ? this.saveAndRedraw() : this.changed());
+		});
+	}
+
+	private segment<T>(body: HTMLElement, choices: readonly (readonly [T, string])[], value: T, set: (value: T) => void): void {
 		const options = body.createDiv({ cls: "dqc-seg" });
-		for (const [shown, text] of [[true, "Show"], [false, "Hide"]] as const) {
+		for (const [choice, text] of choices) {
 			const option = options.createEl("button", { text, cls: "dqc-seg-option" });
-			option.toggleClass("is-active", mode.headLine === shown);
+			option.toggleClass("is-active", choice === value);
 			option.addEventListener("click", async () => {
-				if (mode.headLine === shown) return;
-				mode.headLine = shown;
+				if (choice === value) return;
+				set(choice);
 				await this.saveAndRedraw();
 			});
 		}
-		hint(body, "Show: the answers go under a line like “- 23:35”, set in Line below. Hide: the entry is just the answers.");
 	}
 
 	private tagGroupSettings(): void {
